@@ -4,8 +4,8 @@ use std::{
 };
 
 use super::{
-    handle::State, ClientId, Data, GlobalHandler, GlobalId, Handle, InnerClientId, InnerGlobalId,
-    InnerHandle, InnerObjectId, ObjectId,
+    client::Client, handle::State, ClientId, Data, GlobalHandler, GlobalId, Handle, InnerClientId,
+    InnerGlobalId, InnerHandle, InnerObjectId, ObjectId,
 };
 use crate::{
     core_interfaces::{WL_DISPLAY_INTERFACE, WL_REGISTRY_INTERFACE},
@@ -149,6 +149,15 @@ impl<D> InnerBackend<D> {
         let mut dispatched = 0;
         let handle = self.handle();
         let mut state = self.state.lock().unwrap();
+        {
+            // The client may have been reported because its socket is writable again
+            let state = &mut *state;
+            if let Ok(client) = state.clients.get_client_mut(client_id.clone()) {
+                if client.flush_blocked {
+                    let _ = client.flush_and_watch(&state.poll_fd);
+                }
+            }
+        }
         loop {
             let action = {
                 let state = &mut *state;
@@ -182,6 +191,11 @@ impl<D> InnerBackend<D> {
                             {
                                 use rustix::event::kqueue::*;
                                 use std::os::unix::io::{AsFd, AsRawFd};
+
+                                if client.flush_blocked {
+                                    watch_writable(&state.poll_fd, client, false)?;
+                                    client.flush_blocked = false;
+                                }
 
                                 let evt = Event::new(
                                     EventFilter::Read(client.as_fd().as_raw_fd()),
@@ -326,6 +340,45 @@ impl<D> InnerBackend<D> {
         }
         Ok(dispatched)
     }
+}
+
+/// Start or stop polling the socket of a client for writability, in addition to readability
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "redox"))]
+pub(super) fn watch_writable<D>(
+    poll_fd: &OwnedFd,
+    client: &Client<D>,
+    enable: bool,
+) -> std::io::Result<()> {
+    let mut flags = epoll::EventFlags::IN;
+    flags.set(epoll::EventFlags::OUT, enable);
+    epoll::modify(poll_fd, client, epoll::EventData::new_u64(client.id.as_u64()), flags)?;
+    Ok(())
+}
+
+/// Start or stop polling the socket of a client for writability, in addition to readability
+#[cfg(any(
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "macos"
+))]
+pub(super) fn watch_writable<D>(
+    poll_fd: &OwnedFd,
+    client: &Client<D>,
+    enable: bool,
+) -> std::io::Result<()> {
+    use std::os::unix::io::AsFd;
+
+    let evt = Event::new(
+        EventFilter::Write(client.as_fd().as_raw_fd()),
+        if enable { EventFlags::ADD } else { EventFlags::DELETE },
+        client.id.as_u64() as *mut _,
+    );
+
+    let events: &mut [Event] = &mut [];
+    unsafe { kevent(poll_fd, &[evt], events, None)? };
+    Ok(())
 }
 
 enum DispatchAction<D: 'static> {

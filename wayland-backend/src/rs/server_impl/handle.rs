@@ -63,12 +63,12 @@ impl<D> State<D> {
     pub(crate) fn flush(&mut self, client: Option<ClientId>) -> std::io::Result<()> {
         if let Some(ClientId { id: client }) = client {
             match self.clients.get_client_mut(client) {
-                Ok(client) => client.flush(),
+                Ok(client) => client.flush_and_watch(&self.poll_fd),
                 Err(InvalidId) => Ok(()),
             }
         } else {
             for client in self.clients.clients_mut() {
-                let _ = client.flush();
+                let _ = client.flush_and_watch(&self.poll_fd);
             }
             Ok(())
         }

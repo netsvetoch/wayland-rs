@@ -9,6 +9,7 @@ autotests = false
 [dependencies]
 
 [dev-dependencies]
+rustix = { version = "1.0.2", features = ["event", "net"] }
 wayland-client = { path = "../wayland-client" }
 wayland-server = { path = "../wayland-server" }
 wayland-protocols = { path = "../wayland-protocols", features = ["client", "server"] }
@@ -85,3 +86,6 @@ name = "display_ptr"
 
 [[test]]
 name = "destroyed_object"
+
+[[test]]
+name = "flush_blocked"

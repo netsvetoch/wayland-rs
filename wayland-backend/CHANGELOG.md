@@ -1,5 +1,11 @@
 # CHANGELOG: wayland-backend
 
+## Unreleased
+
+#### Bugfixes
+- server/rs: Send events that didn't fit in a client's socket once it is
+  writable again, like `sys`
+
 ## 0.3.17 -- 2026-08-14
 
 Backport from `master`.

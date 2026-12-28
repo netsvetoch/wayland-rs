@@ -574,7 +574,8 @@ impl<D> Backend<D> {
     ///
     /// The file descriptor may be monitored for activity with a polling mechanism such as epoll or kqueue.
     /// When it becomes readable, this means there are pending messages that would be dispatched if you call
-    /// [`Backend::dispatch_all_clients`].
+    /// [`Backend::dispatch_all_clients`], or that a client can again receive events that a previous
+    /// [`Backend::flush`] could not send, which that method will then flush.
     ///
     /// The file descriptor should not be used for any other purpose than monitoring it.
     #[inline]
