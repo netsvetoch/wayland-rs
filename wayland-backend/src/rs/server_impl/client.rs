@@ -1,6 +1,6 @@
 use std::{
     os::unix::{
-        io::{AsFd, BorrowedFd},
+        io::{AsFd, BorrowedFd, OwnedFd},
         net::UnixStream,
     },
     sync::Arc,
@@ -29,7 +29,7 @@ use crate::rs::{
 use super::{
     ClientData, ClientId, Credentials, Data, DumbObjectData, GlobalHandler, InnerClientId,
     InnerGlobalId, InnerObjectId, ObjectData, ObjectId, UninitObjectData,
-    handle::PendingDestructor, registry::Registry,
+    common_poll::watch_writable, handle::PendingDestructor, registry::Registry,
 };
 
 type OwnedArgSmallVec = SmallVec<[OwnedArgument<ObjectId>; INLINE_ARGS]>;
@@ -51,6 +51,8 @@ pub(crate) struct Client<D: 'static> {
     last_serial: u32,
     pub(crate) id: InnerClientId,
     pub(crate) killed: bool,
+    /// Whether the last flush was blocked, and the socket is being polled for writability
+    pub(crate) flush_blocked: bool,
     pub(crate) data: Arc<dyn ClientData>,
 }
 
@@ -83,7 +85,7 @@ impl<D> Client<D> {
 
         data.initialized(&ClientId { id });
 
-        Self { socket, map, debug, id, killed: false, last_serial: 0, data }
+        Self { socket, map, debug, id, killed: false, flush_blocked: false, last_serial: 0, data }
     }
 
     pub(crate) fn create_object(
@@ -323,6 +325,21 @@ impl<D> Client<D> {
 
     pub(crate) fn flush(&mut self) -> std::io::Result<()> {
         self.socket.flush()
+    }
+
+    /// Flush the client, polling its socket for writability for as long as this would block
+    ///
+    /// Any other outcome stops the polling: a broken socket stays writable, and would otherwise
+    /// keep waking up the server.
+    pub(crate) fn flush_and_watch(&mut self, poll_fd: &OwnedFd) -> std::io::Result<()> {
+        let ret = self.flush();
+        let blocked = matches!(&ret, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+        // A killed client may already have been removed from the poller
+        if blocked != self.flush_blocked && !self.killed {
+            watch_writable(poll_fd, self, blocked)?;
+            self.flush_blocked = blocked;
+        }
+        ret
     }
 
     pub(crate) fn all_objects(&self) -> impl Iterator<Item = ObjectId> + '_ {
